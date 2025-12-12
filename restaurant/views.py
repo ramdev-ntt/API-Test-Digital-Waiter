@@ -1,31 +1,36 @@
 from django.shortcuts import render
-from .models import MenuItem, Order
+from rest_framework import viewsets
+from .models import Restaurant, MenuItem, Order
+from .serializers import RestaurantSerializer, MenuItemSerializer, OrderSerializer
 
-def restaurant_index(request):
-    # Step 5: Fetch all items for the menu
-    menu_items = MenuItem.objects.all()
+# 1. Standard View to serve the Single Page App (SPA)
+def index(request):
+    return render(request, 'restaurant/index.html')
 
-    if request.method == 'POST':
-        # Step 7: Handle the POST request
-        
-        # Get list of selected IDs (returns a list of strings like ['1', '3'])
-        selected_ids = request.POST.getlist('selected_items')
-        
-        # Query the DB for these specific items
-        # This acts as a security check; we only trust IDs, not prices sent from HTML
-        selected_objects = MenuItem.objects.filter(id__in=selected_ids)
-        
-        if selected_objects:
-            # Calculate Total
-            total = sum(item.price for item in selected_objects)
-            
-            # Step 8: Save Order to Database
-            new_order = Order.objects.create(total_price=total)
-            new_order.items.set(selected_objects) # Set ManyToMany relationship
-            new_order.save()
-            
-            # Step 9: Render Bill
-            return render(request, 'restaurant/bill.html', {'order': new_order})
+# 2. API ViewSets
+class RestaurantViewSet(viewsets.ModelViewSet):
+    queryset = Restaurant.objects.all()
+    serializer_class = RestaurantSerializer
 
-    # Render the menu by default (GET request)
-    return render(request, 'restaurant/menu.html', {'menu_items': menu_items})
+class MenuItemViewSet(viewsets.ModelViewSet):
+    queryset = MenuItem.objects.all()
+    serializer_class = MenuItemSerializer
+
+    # CRITICAL: Allow filtering by restaurant ID
+    # URL: /api/menu/?restaurant=1
+    def get_queryset(self):
+        queryset = MenuItem.objects.all()
+        restaurant_id = self.request.query_params.get('restaurant')
+        if restaurant_id:
+            queryset = queryset.filter(restaurant_id=restaurant_id)
+        return queryset
+
+class OrderViewSet(viewsets.ModelViewSet):
+    queryset = Order.objects.all()
+    serializer_class = OrderSerializer
+    
+    # Auto-calculate total on the server side
+    def perform_create(self, serializer):
+        items = serializer.validated_data.get('items')
+        total = sum(item.price for item in items)
+        serializer.save(total_price=total)

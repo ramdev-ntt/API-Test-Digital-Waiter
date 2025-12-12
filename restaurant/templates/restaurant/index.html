@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Petpooja Clone</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        .loading { opacity: 0.5; pointer-events: none; }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body class="bg-light">
+
+    <!-- Navbar -->
+    <nav class="navbar navbar-dark bg-dark mb-4">
+        <div class="container">
+            <span class="navbar-brand mb-0 h1">🚀 Digital Waiter (SPA Edition)</span>
+        </div>
+    </nav>
+
+    <div class="container">
+        
+        <!-- SECTION 1: Restaurant Selector -->
+        <div id="setup-section" class="card shadow-sm mb-4">
+            <div class="card-body">
+                <h5 class="card-title">Step 1: Choose a Restaurant</h5>
+                <select id="restaurant-select" class="form-select" onchange="loadMenu()">
+                    <option value="" selected disabled>Select a location...</option>
+                    <!-- Options injected by JS -->
+                </select>
+                <div id="restaurant-loader" class="text-muted small mt-2 hidden">Loading restaurants...</div>
+            </div>
+        </div>
+
+        <!-- SECTION 2: Menu Grid -->
+        <div id="menu-section" class="hidden">
+            <h3 class="mb-3">Menu</h3>
+            <div id="menu-container" class="row">
+                <!-- Cards injected by JS -->
+            </div>
+            
+            <div class="d-grid gap-2 col-6 mx-auto mt-4 mb-5">
+                <button onclick="placeOrder()" class="btn btn-success btn-lg">Place Order</button>
+            </div>
+        </div>
+
+        <!-- SECTION 3: Bill Display (Initially Hidden) -->
+        <div id="bill-section" class="hidden">
+            <div class="card mx-auto shadow" style="max-width: 600px;">
+                <div class="card-header bg-success text-white text-center py-3">
+                    <h2>Order Confirmed!</h2>
+                    <p id="bill-order-id" class="mb-0">Order #123</p>
+                </div>
+                <div class="card-body">
+                    <table class="table">
+                        <thead>
+                            <tr><th>Item</th><th class="text-end">Price</th></tr>
+                        </thead>
+                        <tbody id="bill-items">
+                            <!-- Items injected by JS -->
+                        </tbody>
+                        <tfoot class="table-group-divider">
+                            <tr class="fw-bold fs-5">
+                                <td>TOTAL</td>
+                                <td class="text-end" id="bill-total">$0.00</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+                <div class="card-footer text-center">
+                    <button onclick="resetApp()" class="btn btn-primary">Start New Order</button>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- JAVASCRIPT LOGIC -->
+    <script>
+        // 1. On Load: Fetch Restaurants
+        document.addEventListener('DOMContentLoaded', async () => {
+            const select = document.getElementById('restaurant-select');
+            try {
+                const response = await fetch('/api/restaurants/');
+                const restaurants = await response.json();
+                
+                restaurants.forEach(r => {
+                    const option = document.createElement('option');
+                    option.value = r.id;
+                    option.textContent = `${r.name} (${r.address})`;
+                    select.appendChild(option);
+                });
+            } catch (error) {
+                alert("Error loading API. Make sure server is running!");
+            }
+        });
+
+        // 2. Fetch Menu for Selected Restaurant
+        async function loadMenu() {
+            const restaurantId = document.getElementById('restaurant-select').value;
+            const container = document.getElementById('menu-container');
+            const section = document.getElementById('menu-section');
+            
+            container.innerHTML = '<div class="text-center">Loading Menu...</div>';
+            section.classList.remove('hidden');
+            document.getElementById('bill-section').classList.add('hidden');
+
+            // API CALL: Get items specifically for this restaurant
+            const response = await fetch(`/api/menu/?restaurant=${restaurantId}`);
+            const items = await response.json();
+
+            container.innerHTML = ''; // Clear loader
+
+            if (items.length === 0) {
+                container.innerHTML = '<div class="alert alert-warning">No items found for this restaurant.</div>';
+                return;
+            }
+
+            // Create HTML Cards via JS
+            items.forEach(item => {
+                const html = `
+                    <div class="col-md-4 mb-3">
+                        <div class="card h-100 shadow-sm">
+                            <div class="card-body text-center">
+                                <h5>${item.name}</h5>
+                                <h4 class="text-success">$${item.price}</h4>
+                            </div>
+                            <div class="card-footer text-center">
+                                <input type="checkbox" class="btn-check item-checkbox" id="btn-check-${item.id}" value="${item.id}" autocomplete="off">
+                                <label class="btn btn-outline-success" for="btn-check-${item.id}">Add to Order</label>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                container.innerHTML += html;
+            });
+        }
+
+        // 3. Send Order to API
+        async function placeOrder() {
+            const restaurantId = document.getElementById('restaurant-select').value;
+            
+            // Collect all checked IDs
+            const checkboxes = document.querySelectorAll('.item-checkbox:checked');
+            const selectedIds = Array.from(checkboxes).map(cb => parseInt(cb.value));
+
+            if (selectedIds.length === 0) {
+                alert("Please select at least one item!");
+                return;
+            }
+
+            // Prepare JSON payload
+            const payload = {
+                restaurant: restaurantId,
+                items: selectedIds
+            };
+
+            // API CALL: POST the order
+            try {
+                const response = await fetch('/api/orders/', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        // CSRF is tricky in JS. For local dev/API mode, 
+                        // Django DRF SessionAuth might require it, but we'll try standard fetch first.
+                        'X-CSRFToken': getCookie('csrftoken') 
+                    },
+                    body: JSON.stringify(payload)
+                });
+
+                if (response.ok) {
+                    const orderData = await response.json();
+                    showBill(orderData);
+                } else {
+                    alert("Order failed! Check console.");
+                    console.error(await response.json());
+                }
+            } catch (error) {
+                console.error(error);
+                alert("Network error.");
+            }
+        }
+
+        // 4. Render Bill from API Response
+        function showBill(order) {
+            document.getElementById('setup-section').classList.add('hidden');
+            document.getElementById('menu-section').classList.add('hidden');
+            document.getElementById('bill-section').classList.remove('hidden');
+
+            document.getElementById('bill-order-id').textContent = `Order #${order.id}`;
+            document.getElementById('bill-total').textContent = `$${order.total_price}`;
+
+            const tbody = document.getElementById('bill-items');
+            tbody.innerHTML = '';
+            
+            // The API returns 'items_details' because of our Serializer
+            order.items_details.forEach(item => {
+                tbody.innerHTML += `
+                    <tr>
+                        <td>${item.name}</td>
+                        <td class="text-end">$${item.price}</td>
+                    </tr>
+                `;
+            });
+        }
+
+        function resetApp() {
+            location.reload();
+        }
+
+        // Helper to get CSRF token from cookies (Standard Django JS)
+        function getCookie(name) {
+            let cookieValue = null;
+            if (document.cookie && document.cookie !== '') {
+                const cookies = document.cookie.split(';');
+                for (let i = 0; i < cookies.length; i++) {
+                    const cookie = cookies[i].trim();
+                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                        break;
+                    }
+                }
+            }
+            return cookieValue;
+        }
+    </script>
+</body>
+</html>
